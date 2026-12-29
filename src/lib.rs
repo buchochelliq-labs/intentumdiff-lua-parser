@@ -123,7 +123,8 @@ fn label_for(node: &CstNode, source: &str) -> String {
             // tree-sitter-lua aliases local/global declarations to the same named
             // node and does not expose the anonymous `local` token as a CST child.
             // Use the declaration's source span to retain that semantic modifier.
-            let is_local = source_span(source, node).trim_start().starts_with("local function");
+            // A declaration starts with `local` or `function`; what is between the two is layout.
+            let is_local = source_span(source, node).trim_start().starts_with("local");
             for child in &node.children {
                 if child.node_type == "identifier" || child.node_type == "name" {
                     let name = child.text_or_empty();
@@ -547,6 +548,20 @@ mod tests {
         let out = process_impl(&example.old);
         t::assert_valid_json(&out, "process(raw example)");
         assert!(!out.contains("\"error\""), "{out}");
+    }
+    #[test]
+    fn space_between_local_and_function_is_layout() {
+        fn shape(node: &serde_json::Value) -> serde_json::Value {
+            let children = node["children"].as_array().into_iter().flatten().map(shape);
+            serde_json::json!([node["node_type"], node["label"], node["structural_hash"], children.collect::<Vec<_>>()])
+        }
+        let shape_of = |source: &str| shape(&serde_json::from_str(&process_impl(source)).unwrap());
+        let one = shape_of("local function add(x, y)\n    return x + y\nend\n");
+        for gap in ["  ", "\t", "\n"] {
+            let source = format!("local{gap}function add(x, y)\n    return x + y\nend\n");
+            assert_eq!(shape_of(&source), one, "{gap:?}");
+        }
+        assert_ne!(shape_of("function add(x, y)\n    return x + y\nend\n"), one, "local is not layout");
     }
     #[test]
     fn local_function_modifier_changes_semantic_tree() {
