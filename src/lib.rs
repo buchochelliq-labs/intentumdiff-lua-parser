@@ -217,8 +217,12 @@ fn retain_local_function_modifier(node: &mut SemanticNode) -> bool {
     if matches!(node.node_type.as_str(), "function_declaration" | "local_function") {
         if let Some(name) = node.label.strip_prefix("local ") {
             let name = name.to_string();
+            // Ids count the comments too, which are not in `children`: with one in the body,
+            // `children.len()` is the number of a node that is already there.
+            let last = node.children.last().and_then(|child| child.id.rsplit('.').next());
+            let index = last.and_then(|n| n.parse::<usize>().ok()).map_or(0, |n| n + 1);
             let modifier = SemanticNodeBuilder::new(
-                format!("{}.{}", node.id, node.children.len()),
+                format!("{}.{index}", node.id),
                 "declaration_modifier",
                 "local",
                 node.position.start_line,
@@ -614,6 +618,25 @@ mod tests {
             global_fn["structural_hash"], local_fn["structural_hash"],
             "scope modifier must affect semantic structural hash"
         );
+    }
+
+    /// The host refuses a tree in which two nodes have one id, so the file could not be read.
+    #[test]
+    fn a_comment_in_a_local_function_gives_no_duplicate_id() {
+        let source = "local function f(a)\n  -- one\n  return a\nend\nlocal function g() end\nlocal function h()\n  -- only\nend\n";
+        let tree: serde_json::Value = serde_json::from_str(&process_impl(source)).unwrap();
+        fn ids(node: &serde_json::Value, out: &mut Vec<String>) {
+            out.push(node["id"].as_str().unwrap().to_string());
+            for child in node["children"].as_array().into_iter().flatten() {
+                ids(child, out);
+            }
+        }
+        let mut all = Vec::new();
+        ids(&tree, &mut all);
+        let count = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), count);
     }
 
     #[test]
